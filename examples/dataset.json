@@ -1,0 +1,23 @@
+{
+  "name": "geography-smoke",
+  "cases": [
+    {
+      "id": "case-1",
+      "input": "What is the capital of France?",
+      "actual_output": "Paris",
+      "expected_output": "Paris"
+    },
+    {
+      "id": "case-2",
+      "input": "What is the capital of Spain?",
+      "actual_output": "Barcelona",
+      "expected_output": "Madrid"
+    },
+    {
+      "id": "case-3",
+      "input": "What is the capital of Italy?",
+      "actual_output": "Rome",
+      "expected_output": "Rome"
+    }
+  ]
+}

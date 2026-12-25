@@ -1,0 +1,16 @@
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - database:/app/data
+  worker:
+    build: .
+    command: ["python", "-m", "openeval.worker"]
+    environment:
+      FAKE_FAILURE_CASES: "${FAKE_FAILURE_CASES:-}"
+    volumes:
+      - database:/app/data
+volumes:
+  database:
