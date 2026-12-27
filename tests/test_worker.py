@@ -16,15 +16,20 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.repository = Repository(Path(self.directory.name) / "test.sqlite3")
         self.repository.initialize()
 
-    def make_run(self, metric: Metric) -> str:
+    def make_run(
+        self, metric: Metric, case_ids: tuple[str, ...] = ("case-1", "case-2")
+    ) -> str:
         dataset = self.repository.create_dataset(
             DatasetCreate(
                 name="smoke",
                 cases=[
-                    Case(id="case-1", input="Capital?", actual_output="Paris",
-                         expected_output="Paris"),
-                    Case(id="case-2", input="2 + 2?", actual_output="5",
-                         expected_output="4"),
+                    Case(
+                        id=case_id,
+                        input="Capital?",
+                        actual_output="Paris" if case_id == "case-1" else "5",
+                        expected_output="Paris" if case_id == "case-1" else "4",
+                    )
+                    for case_id in case_ids
                 ],
             )
         )
@@ -48,6 +53,42 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await worker.process_next())
         self.assertEqual(self.repository.get_run(run_id).status, RunStatus.COMPLETED)
         self.assertEqual(len(self.repository.get_results(run_id)), 2)
+
+    async def test_provider_failure_preserves_later_results(self) -> None:
+        run_id = self.make_run(
+            Metric.SEMANTIC_CORRECTNESS, ("case-1", "case-2", "case-3")
+        )
+        worker = Worker(self.repository, Evaluator(FakeJudge(frozenset({"case-2"}))))
+
+        self.assertTrue(await worker.process_next())
+
+        self.assertEqual(
+            self.repository.get_run(run_id).status, RunStatus.COMPLETED_WITH_ERRORS
+        )
+        results = self.repository.get_results(run_id)
+        self.assertEqual(
+            [result.case_id for result in results], ["case-1", "case-2", "case-3"]
+        )
+        self.assertEqual(results[0].score, 1.0)
+        self.assertIsNone(results[1].score)
+        self.assertIsNone(results[1].reasoning)
+        self.assertTrue(results[1].error and "provider failed" in results[1].error)
+        self.assertIsNotNone(results[2].score)
+
+    async def test_all_provider_failures_fail_the_run(self) -> None:
+        case_ids = ("case-1", "case-2")
+        run_id = self.make_run(Metric.SEMANTIC_CORRECTNESS, case_ids)
+        worker = Worker(self.repository, Evaluator(FakeJudge(frozenset(case_ids))))
+
+        self.assertTrue(await worker.process_next())
+
+        run = self.repository.get_run(run_id)
+        self.assertEqual(run.status, RunStatus.FAILED)
+        self.assertEqual(run.error, "all evaluation cases failed")
+        results = self.repository.get_results(run_id)
+        self.assertEqual([result.case_id for result in results], list(case_ids))
+        self.assertTrue(all(result.score is None for result in results))
+        self.assertTrue(all(result.error for result in results))
 
 
 if __name__ == "__main__":

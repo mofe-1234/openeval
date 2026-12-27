@@ -3,7 +3,7 @@ import logging
 
 from openeval.config import Settings
 from openeval.evaluator import Evaluator
-from openeval.models import RunStatus
+from openeval.models import EvaluationResult, RunStatus
 from openeval.providers import FakeJudge, ProviderError
 from openeval.repository import Repository
 
@@ -22,17 +22,38 @@ class Worker:
 
         try:
             dataset = self.repository.get_dataset(run.dataset_id)
+            successful_cases = 0
+            failed_cases = 0
             for case in dataset.cases:
-                result = await self.evaluator.evaluate(case, run.metric)
+                try:
+                    result = await self.evaluator.evaluate(case, run.metric)
+                except ProviderError:
+                    failed_cases += 1
+                    result = EvaluationResult(
+                        case_id=case.id,
+                        error=(
+                            "provider failed to evaluate this case; inspect provider "
+                            "availability and retry the run"
+                        ),
+                    )
+                    logger.warning(
+                        "Provider failed to evaluate case %s in run %s", case.id, run.id
+                    )
+                else:
+                    successful_cases += 1
                 self.repository.record_result(run.id, result)
-        except ProviderError as exc:
-            logger.warning("Evaluation run %s failed: %s", run.id, exc)
-            self.repository.finish_run(run.id, RunStatus.FAILED, str(exc))
         except Exception:
             logger.exception("Unexpected failure in run %s", run.id)
             self.repository.finish_run(run.id, RunStatus.FAILED, "internal error")
         else:
-            self.repository.finish_run(run.id, RunStatus.COMPLETED)
+            if failed_cases == 0:
+                self.repository.finish_run(run.id, RunStatus.COMPLETED)
+            elif successful_cases == 0:
+                self.repository.finish_run(
+                    run.id, RunStatus.FAILED, "all evaluation cases failed"
+                )
+            else:
+                self.repository.finish_run(run.id, RunStatus.COMPLETED_WITH_ERRORS)
         return True
 
 
