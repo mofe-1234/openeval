@@ -1,6 +1,8 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openeval.evaluator import Evaluator
 from openeval.models import Case, DatasetCreate, Metric, RunCreate, RunStatus
@@ -26,8 +28,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                     Case(
                         id=case_id,
                         input="Capital?",
-                        actual_output="Paris" if case_id == "case-1" else "5",
-                        expected_output="Paris" if case_id == "case-1" else "4",
+                        actual_output="5" if case_id == "case-2" else "Paris",
+                        expected_output="4" if case_id == "case-2" else "Paris",
                     )
                     for case_id in case_ids
                 ],
@@ -73,7 +75,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(results[1].score)
         self.assertIsNone(results[1].reasoning)
         self.assertTrue(results[1].error and "provider failed" in results[1].error)
-        self.assertIsNotNone(results[2].score)
+        self.assertEqual(results[2].score, 1.0)
 
     async def test_all_provider_failures_fail_the_run(self) -> None:
         case_ids = ("case-1", "case-2")
@@ -89,6 +91,21 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([result.case_id for result in results], list(case_ids))
         self.assertTrue(all(result.score is None for result in results))
         self.assertTrue(all(result.error for result in results))
+
+    async def test_infrastructure_failure_fails_run(self) -> None:
+        run_id = self.make_run(Metric.SEMANTIC_CORRECTNESS)
+        worker = Worker(self.repository, Evaluator(FakeJudge()))
+
+        with patch.object(
+            self.repository,
+            "record_result",
+            side_effect=sqlite3.OperationalError("database is unavailable"),
+        ):
+            self.assertTrue(await worker.process_next())
+
+        run = self.repository.get_run(run_id)
+        self.assertEqual(run.status, RunStatus.FAILED)
+        self.assertEqual(run.error, "internal error")
 
 
 if __name__ == "__main__":
